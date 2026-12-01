@@ -17,7 +17,7 @@ class MyForm(QMainWindow, Ui_MainWindow):
             QLabel {
                 color: #7DD3FC;
                 font-size: 14px;
-                font-weight: bold;
+                font-weight: bold; 
             }
 
             #label {
