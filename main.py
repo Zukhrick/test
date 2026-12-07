@@ -1,11 +1,17 @@
 import sys
 import sqlite3
 import random
+import time
+
 from PyQt6.QtWidgets import QApplication, QMainWindow
+from PyQt6.QtCore import QTimer
+
 from form import Ui_MainWindow
 
 
 class MyForm(QMainWindow, Ui_MainWindow):
+    PROLONGED_THRESHOLD_SEC = 10
+
     def __init__(self):
         super().__init__()
         self.setupUi(self)
@@ -67,17 +73,81 @@ class MyForm(QMainWindow, Ui_MainWindow):
         self.spinBoxThreshold.setRange(0, 100)
         self.sliderBrightness.setRange(0, 100)
 
+        self.exceed_start_time = None
+        self.current_temp = 20
+        self.ventilation_on = False
+        self.current_brightness = 0
+        self.manual_mode = False
+
         self.spinBoxThreshold.valueChanged.connect(self.on_threshold_changed)
         self.sliderBrightness.valueChanged.connect(self.on_brightness_changed)
 
         self.load_last_state()
+
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(1000)
+
+        self.tick()
+
+    def tick(self):
+        self.current_temp = random.randint(10, 50)
         self.update_status()
 
+    def update_status(self):
+        threshold = self.spinBoxThreshold.value()
+        temp = self.current_temp
+        warning_html = ""
+
+        if self.manual_mode:
+            self.exceed_start_time = None
+            self.current_brightness = self.sliderBrightness.value()
+            self.ventilation_on = self.current_brightness > 0
+        else:
+            if temp > threshold:
+                if self.exceed_start_time is None:
+                    self.exceed_start_time = time.time()
+
+                excess = temp - threshold
+                intensity = min(100, 30 + excess * 3)
+                self.current_brightness = intensity
+                self.ventilation_on = True
+
+                self.sliderBrightness.blockSignals(True)
+                self.sliderBrightness.setValue(int(intensity))
+                self.sliderBrightness.blockSignals(False)
+
+                duration = time.time() - self.exceed_start_time
+                if duration >= self.PROLONGED_THRESHOLD_SEC:
+                    warning_html = f"<br><span style='color: #f87171;'>⚠ ПРЕВЫШЕНИЕ {int(duration)}с!</span>"
+            else:
+                self.exceed_start_time = None
+                self.ventilation_on = False
+                self.current_brightness = 0
+
+                self.sliderBrightness.blockSignals(True)
+                self.sliderBrightness.setValue(0)
+                self.sliderBrightness.blockSignals(False)
+
+        vent_status = "ВКЛ" if self.ventilation_on else "ВЫКЛ"
+        mode_text = "Ручной" if self.manual_mode else "Авто"
+        status = "🌪❄🔥 Вентиляция активна" if self.ventilation_on else "✅ Вентиляция остановлена"
+
+        self.labelStatus.setText(
+            f"<b>Режим:</b> {mode_text}<br>"
+            f"<b>Статус:</b> {status}<br>"
+            f"<b>Температура:</b> {temp}°C &nbsp;&nbsp;|&nbsp;&nbsp; <b>Порог:</b> {threshold}°C<br>"
+            f"<b>Вентиляция:</b> {vent_status} &nbsp;&nbsp;|&nbsp;&nbsp; <b>Яркость LED:</b> {self.current_brightness}%"
+            f"{warning_html}"
+        )
+
     def on_threshold_changed(self, value):
+        self.manual_mode = False
         self.save_to_db(value, self.sliderBrightness.value())
         self.update_status()
 
     def on_brightness_changed(self, value):
+        self.manual_mode = True
         self.save_to_db(self.spinBoxThreshold.value(), value)
         self.update_status()
 
@@ -92,34 +162,22 @@ class MyForm(QMainWindow, Ui_MainWindow):
             print("Ошибка записи в БД:", e)
 
     def load_last_state(self):
-        self.cursor.execute(
-            "SELECT threshold, brightness FROM settings ORDER BY id DESC LIMIT 1"
-        )
-        row = self.cursor.fetchone()
-        if row:
-            self.spinBoxThreshold.blockSignals(True)
-            self.sliderBrightness.blockSignals(True)
+        try:
+            self.cursor.execute(
+                "SELECT threshold, brightness FROM settings ORDER BY id DESC LIMIT 1"
+            )
+            row = self.cursor.fetchone()
+            if row:
+                self.spinBoxThreshold.blockSignals(True)
+                self.sliderBrightness.blockSignals(True)
 
-            self.spinBoxThreshold.setValue(row[0])
-            self.sliderBrightness.setValue(row[1])
+                self.spinBoxThreshold.setValue(row[0])
+                self.sliderBrightness.setValue(row[1])
 
-            self.spinBoxThreshold.blockSignals(False)
-            self.sliderBrightness.blockSignals(False)
-
-    def update_status(self):
-        threshold = self.spinBoxThreshold.value()
-        brightness = self.sliderBrightness.value()
-        current_temp = random.randint(10, 50)
-
-        if current_temp > threshold:
-            status = "🔥 ПЕРЕГРЕВ!"
-        else:
-            status = "✅ Система в норме."
-
-        self.labelStatus.setText(
-            f"{status}  |  Температура: {current_temp}°C  |  "
-            f"Порог: {threshold}°C  |  Яркость: {brightness}%"
-        )
+                self.spinBoxThreshold.blockSignals(False)
+                self.sliderBrightness.blockSignals(False)
+        except sqlite3.OperationalError:
+            pass
 
     def closeEvent(self, event):
         self.conn.close()
