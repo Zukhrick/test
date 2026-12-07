@@ -1,12 +1,12 @@
 import sys
 import sqlite3
-import random
 import time
 
 from PyQt6.QtWidgets import QApplication, QMainWindow
 from PyQt6.QtCore import QTimer
 
 from form import Ui_MainWindow
+from serial_manager import SerialManager
 
 
 class MyForm(QMainWindow, Ui_MainWindow):
@@ -70,11 +70,14 @@ class MyForm(QMainWindow, Ui_MainWindow):
         self.conn = sqlite3.connect('data.db')
         self.cursor = self.conn.cursor()
 
+        # Инициализация порта (на скриншоте у тебя COM5)
+        self.arduino = SerialManager(port='COM5', baudrate=9600)
+
         self.spinBoxThreshold.setRange(0, 100)
         self.sliderBrightness.setRange(0, 100)
 
         self.exceed_start_time = None
-        self.current_temp = 20
+        self.current_temp = 0.0
         self.ventilation_on = False
         self.current_brightness = 0
         self.manual_mode = False
@@ -84,14 +87,18 @@ class MyForm(QMainWindow, Ui_MainWindow):
 
         self.load_last_state()
 
+        # Таймер опроса порта (каждые 500 мс)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
-        self.timer.start(1000)
+        self.timer.start(500)
 
         self.tick()
 
     def tick(self):
-        self.current_temp = random.randint(10, 50)
+        # Читаем температуру с Arduino
+        temp = self.arduino.read_temperature()
+        if temp is not None:
+            self.current_temp = temp
         self.update_status()
 
     def update_status(self):
@@ -129,14 +136,18 @@ class MyForm(QMainWindow, Ui_MainWindow):
                 self.sliderBrightness.setValue(0)
                 self.sliderBrightness.blockSignals(False)
 
+        # Отправляем яркость на Arduino
+        self.arduino.send_brightness(self.current_brightness)
+
         vent_status = "ВКЛ" if self.ventilation_on else "ВЫКЛ"
         mode_text = "Ручной" if self.manual_mode else "Авто"
-        status = "🌪❄🔥 Вентиляция активна" if self.ventilation_on else "✅ Вентиляция остановлена"
+        status = "🌀 Вентиляция активна" if self.ventilation_on else "✅ Вентиляция остановлена"
 
+        # Красивый вывод в несколько строк
         self.labelStatus.setText(
             f"<b>Режим:</b> {mode_text}<br>"
             f"<b>Статус:</b> {status}<br>"
-            f"<b>Температура:</b> {temp}°C &nbsp;&nbsp;|&nbsp;&nbsp; <b>Порог:</b> {threshold}°C<br>"
+            f"<b>Температура:</b> {temp:.1f}°C &nbsp;&nbsp;|&nbsp;&nbsp; <b>Порог:</b> {threshold}°C<br>"
             f"<b>Вентиляция:</b> {vent_status} &nbsp;&nbsp;|&nbsp;&nbsp; <b>Яркость LED:</b> {self.current_brightness}%"
             f"{warning_html}"
         )
@@ -180,6 +191,7 @@ class MyForm(QMainWindow, Ui_MainWindow):
             pass
 
     def closeEvent(self, event):
+        self.arduino.close()
         self.conn.close()
         event.accept()
 
